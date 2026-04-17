@@ -1,0 +1,11 @@
+{
+  "name": "okaki-battle",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "DRAWING_ROOM", "class_name": "DrawingRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DrawingRoom"] }],
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": false }]
+}

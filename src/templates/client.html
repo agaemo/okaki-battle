@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>お絵かき対決</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { overscroll-behavior: none; touch-action: none; }
+    canvas { cursor: crosshair; touch-action: none; }
+    .eraser-active canvas { cursor: cell; }
+  </style>
+</head>
+<body class="bg-gray-900 text-white h-screen flex flex-col overflow-hidden">
+
+  <!-- Header -->
+  <header class="flex items-center gap-3 px-4 py-2 bg-gray-800 border-b border-gray-700 shrink-0">
+    <h1 class="text-lg font-bold shrink-0">🎨 お絵かき対決</h1>
+
+    <!-- Room badge + copy button -->
+    <div class="flex items-center gap-1 bg-gray-700 rounded-lg px-3 py-1">
+      <span class="text-xs text-gray-400 mr-1">ルーム</span>
+      <span id="room-label" class="font-mono font-bold text-yellow-300 text-sm"></span>
+      <button id="btn-copy-url" title="URLをコピー"
+        class="ml-2 text-gray-400 hover:text-white transition-colors text-base leading-none">📋</button>
+    </div>
+
+    <span id="mode-badge" class="text-xs px-2 py-0.5 rounded bg-gray-700">collaborative</span>
+    <div id="player-list" class="flex gap-1 ml-auto"></div>
+    <span id="conn-status" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
+  </header>
+
+  <!-- Canvas -->
+  <div class="relative flex-1 overflow-hidden" id="canvas-container">
+    <canvas id="canvas" class="absolute inset-0 w-full h-full bg-white"></canvas>
+  </div>
+
+  <!-- Scoreboard (battle mode) -->
+  <div id="scoreboard" class="hidden shrink-0 bg-gray-800 border-t border-gray-700 px-4 py-1 flex gap-4 text-sm"></div>
+
+  <!-- Toolbar -->
+  <footer class="flex items-center gap-3 px-4 py-2 bg-gray-800 border-t border-gray-700 shrink-0">
+    <button id="btn-pen"    class="tool-btn px-3 py-1 rounded text-sm font-medium bg-blue-600">ペン</button>
+    <button id="btn-eraser" class="tool-btn px-3 py-1 rounded text-sm font-medium bg-gray-600">消しゴム</button>
+    <input id="color-picker" type="color" value="#1d4ed8" class="w-8 h-8 rounded cursor-pointer border-0 bg-transparent" title="色" />
+    <input id="width-slider" type="range" min="2" max="40" value="6" class="w-24" title="太さ" />
+    <span id="width-label" class="text-xs text-gray-400 w-6">6</span>
+    <div class="ml-auto flex gap-2">
+      <button id="btn-mode"  class="px-3 py-1 rounded text-sm bg-gray-700 hover:bg-gray-600">⚔ Battle</button>
+      <button id="btn-reset" class="px-3 py-1 rounded text-sm bg-red-800 hover:bg-red-700">リセット</button>
+    </div>
+  </footer>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-20 left-1/2 -translate-x-1/2 bg-gray-700 text-white text-sm px-4 py-2 rounded-lg shadow-lg opacity-0 transition-opacity duration-300 pointer-events-none z-50"></div>
+
+  <!-- ① Room selection dialog (shown when no ?room= param) -->
+  <div id="room-dialog" class="fixed inset-0 bg-black/80 flex items-center justify-center z-20" style="display:none!important">
+    <div class="bg-gray-800 rounded-2xl p-8 flex flex-col gap-6 w-80 shadow-2xl">
+      <div class="text-center">
+        <div class="text-4xl mb-2">🎨</div>
+        <h1 class="text-2xl font-bold">お絵かき対決</h1>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <p class="text-xs text-gray-400 font-semibold uppercase tracking-wider">新しいルームを作る</p>
+        <button id="btn-new-room"
+          class="bg-blue-600 hover:bg-blue-500 rounded-lg py-3 font-bold text-center transition-colors">
+          ✨ 新しいルームを作る
+        </button>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <p class="text-xs text-gray-400 font-semibold uppercase tracking-wider">既存ルームに参加</p>
+        <div class="flex gap-2">
+          <input id="room-id-input" type="text" placeholder="ルームID を入力"
+            class="flex-1 bg-gray-700 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 font-mono" />
+          <button id="btn-join-room"
+            class="bg-green-700 hover:bg-green-600 rounded-lg px-4 py-2 text-sm font-bold transition-colors">参加</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ② Name input dialog -->
+  <div id="name-dialog" class="fixed inset-0 bg-black/70 flex items-center justify-center z-10" style="display:none!important">
+    <div class="bg-gray-800 rounded-xl p-6 flex flex-col gap-4 w-80 shadow-xl">
+      <div>
+        <p class="text-xs text-gray-400 mb-1">参加するルーム</p>
+        <p id="name-dialog-room" class="font-mono font-bold text-yellow-300 text-lg"></p>
+      </div>
+      <div class="flex flex-col gap-1">
+        <label class="text-xs text-gray-400">あなたの名前</label>
+        <input id="name-input" type="text" placeholder="省略するとランダム名になります" maxlength="20"
+          class="bg-gray-700 rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <button id="btn-join" class="bg-blue-600 hover:bg-blue-500 rounded-lg py-2 font-bold transition-colors">参加する 🚀</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ── Room ID generation ──
+  const ADJS    = ["swift","brave","calm","cool","dark","fast","glad","kind","lazy","nice","proud","sharp","smart","wild","zen"];
+  const ANIMALS = ["bear","cat","crow","deer","dog","duck","frog","hawk","lion","owl","panda","wolf","fox","tiger","rabbit"];
+  function genRoomId() {
+    const adj    = ADJS[Math.floor(Math.random() * ADJS.length)];
+    const animal = ANIMALS[Math.floor(Math.random() * ANIMALS.length)];
+    const num    = String(Math.floor(Math.random() * 90) + 10);
+    return `${adj}-${animal}-${num}`;
+  }
+
+  // ── Determine room ──
+  const params = new URLSearchParams(location.search);
+  let roomId   = params.get("room") ?? "";
+
+  // ── DOM ──
+  const canvas       = document.getElementById("canvas");
+  const ctx          = canvas.getContext("2d");
+  const container    = document.getElementById("canvas-container");
+  const roomDialog   = document.getElementById("room-dialog");
+  const nameDialog   = document.getElementById("name-dialog");
+  const nameInput    = document.getElementById("name-input");
+  const btnJoin      = document.getElementById("btn-join");
+  const btnNewRoom   = document.getElementById("btn-new-room");
+  const btnJoinRoom  = document.getElementById("btn-join-room");
+  const roomIdInput  = document.getElementById("room-id-input");
+  const btnPen       = document.getElementById("btn-pen");
+  const btnEraser    = document.getElementById("btn-eraser");
+  const colorPicker  = document.getElementById("color-picker");
+  const widthSlider  = document.getElementById("width-slider");
+  const widthLabel   = document.getElementById("width-label");
+  const btnMode      = document.getElementById("btn-mode");
+  const btnReset     = document.getElementById("btn-reset");
+  const playerList   = document.getElementById("player-list");
+  const scoreboard   = document.getElementById("scoreboard");
+  const modeBadge    = document.getElementById("mode-badge");
+  const connStatus   = document.getElementById("conn-status");
+  const roomLabel    = document.getElementById("room-label");
+  const nameDialogRoom = document.getElementById("name-dialog-room");
+  const btnCopyUrl   = document.getElementById("btn-copy-url");
+  const toast        = document.getElementById("toast");
+
+  // ── Toast ──
+  let toastTimer = null;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.style.opacity = "1";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.style.opacity = "0"; }, 2000);
+  }
+
+  // ── Room selection flow ──
+  function enterRoom(id) {
+    roomId = id.trim();
+    if (!roomId) return;
+    history.replaceState(null, "", `?room=${encodeURIComponent(roomId)}`);
+    roomLabel.textContent    = roomId;
+    nameDialogRoom.textContent = roomId;
+    roomDialog.style.cssText = "display:none!important";
+    nameDialog.style.cssText = "";
+    nameInput.focus();
+  }
+
+  if (roomId) {
+    // URL に room= が既にある → 名前入力だけ表示
+    roomLabel.textContent    = roomId;
+    nameDialogRoom.textContent = roomId;
+    nameDialog.style.cssText = "";
+    nameInput.focus();
+  } else {
+    // room= なし → ルーム選択画面を表示
+    roomDialog.style.cssText = "";
+  }
+
+  btnNewRoom.addEventListener("click", () => enterRoom(genRoomId()));
+
+  btnJoinRoom.addEventListener("click", () => {
+    const id = roomIdInput.value.trim();
+    if (!id) { roomIdInput.focus(); return; }
+    enterRoom(id);
+  });
+  roomIdInput.addEventListener("keydown", (e) => { if (e.key === "Enter") btnJoinRoom.click(); });
+
+  // ── Copy URL ──
+  btnCopyUrl.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      showToast("URLをコピーしました！友達に共有しよう 🎉");
+    } catch {
+      showToast(location.href);
+    }
+  });
+
+  // ── State ──
+  let playerName = "";  // 再接続時の join 再送に使う
+  let myId       = "";
+  let myColor    = "#1d4ed8";
+  let tool       = "pen";
+  let lineWidth  = 6;
+  let mode       = "collaborative";
+  let isHost     = false;
+  let reconnectCount = 0;
+  const MAX_RECONNECT = 5;
+
+  const remoteStrokes = new Map();
+  let activeStroke    = null;
+
+  // ── Canvas resize ──
+  function resizeCanvas() {
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    canvas.width  = w;
+    canvas.height = h;
+    ctx.putImageData(img, 0, 0);
+  }
+  resizeCanvas();
+  new ResizeObserver(resizeCanvas).observe(container);
+
+  // ── Drawing helpers ──
+  function drawStroke(stroke) {
+    if (stroke.points.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = stroke.tool === "eraser" ? "#ffffff" : stroke.color;
+    ctx.lineWidth   = stroke.width;
+    ctx.lineCap     = "round";
+    ctx.lineJoin    = "round";
+    ctx.globalCompositeOperation = stroke.tool === "eraser" ? "destination-out" : "source-over";
+    ctx.beginPath();
+    ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+    for (let i = 1; i < stroke.points.length; i++) ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function redrawAll(strokes) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const s of strokes) drawStroke(s);
+  }
+
+  function canvasPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    const src = e.touches ? e.touches[0] : e;
+    return { x: src.clientX - r.left, y: src.clientY - r.top };
+  }
+
+  // ── WebSocket ──
+  let ws = null;
+
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/ws?room=${encodeURIComponent(roomId)}`);
+
+    ws.onopen = () => {
+      connStatus.className = "w-2 h-2 rounded-full bg-green-400 shrink-0";
+      reconnectCount = 0;
+      // 再接続時は join を再送して、サーバーにプレイヤーを再登録する
+      if (playerName) send({ type: "join", name: playerName });
+    };
+
+    ws.onclose = () => {
+      connStatus.className = "w-2 h-2 rounded-full bg-gray-500 shrink-0";
+      if (reconnectCount < MAX_RECONNECT) {
+        reconnectCount++;
+        setTimeout(connect, 3000);
+      }
+    };
+
+    ws.onerror = () => ws.close();
+    ws.onmessage = (e) => handleServerMessage(JSON.parse(e.data));
+  }
+
+  function send(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
+
+  // ── Server message handler ──
+  const players = new Map();
+
+  function handleServerMessage(msg) {
+    switch (msg.type) {
+      case "init":
+        myId    = msg.playerId;
+        myColor = msg.color;
+        colorPicker.value = myColor;
+        isHost  = msg.players[0]?.id === myId;
+        msg.players.forEach((p) => players.set(p.id, p));
+        updatePlayerList();
+        updateModeUI(msg.mode);
+        updateScores(msg.scores);
+        redrawAll(msg.strokes);
+        for (const s of msg.strokes) {
+          if (s.playerId !== myId) remoteStrokes.set(s.id, s);
+        }
+        break;
+
+      case "player_joined":
+        players.set(msg.player.id, msg.player);
+        updatePlayerList();
+        showToast(`${msg.player.name} が参加しました`);
+        break;
+
+      case "player_left": {
+        const left = players.get(msg.playerId);
+        if (left) showToast(`${left.name} が退出しました`);
+        players.delete(msg.playerId);
+        updatePlayerList();
+        break;
+      }
+
+      case "stroke_start":
+        remoteStrokes.set(msg.strokeId, { color: msg.color, width: msg.width, tool: msg.tool, points: [{ x: msg.x, y: msg.y }] });
+        break;
+
+      case "stroke_point": {
+        const s = remoteStrokes.get(msg.strokeId);
+        if (s) { s.points.push(...msg.points); drawStroke(s); }
+        break;
+      }
+
+      case "stroke_end":
+        remoteStrokes.delete(msg.strokeId);
+        break;
+
+      case "strokes_updated":
+        remoteStrokes.clear();
+        for (const s of msg.strokes) {
+          if (s.playerId !== myId) remoteStrokes.set(s.id, s);
+        }
+        redrawAll(msg.strokes);
+        break;
+
+      case "scores_updated":
+        updateScores(msg.scores);
+        break;
+
+      case "mode_changed":
+        updateModeUI(msg.mode);
+        break;
+
+      case "reset":
+        activeStroke = null;
+        pendingPoints.length = 0;
+        remoteStrokes.clear();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        updateScores({});
+        break;
+    }
+  }
+
+  // ── UI update ──
+  function updatePlayerList() {
+    playerList.innerHTML = "";
+    for (const [, p] of players) {
+      const el = document.createElement("div");
+      el.title = p.name;
+      el.style.cssText = `width:22px;height:22px;border-radius:50%;background:${p.color};border:2px solid #fff;flex-shrink:0;`;
+      playerList.appendChild(el);
+    }
+    isHost = [...players.values()][0]?.id === myId;
+    btnMode.style.display  = isHost ? "" : "none";
+    btnReset.style.display = isHost ? "" : "none";
+  }
+
+  function updateModeUI(m) {
+    mode = m;
+    modeBadge.textContent = m;
+    modeBadge.className   = m === "battle"
+      ? "text-xs px-2 py-0.5 rounded bg-red-700"
+      : "text-xs px-2 py-0.5 rounded bg-gray-700";
+    btnMode.textContent   = m === "battle" ? "🤝 Collaborative" : "⚔ Battle";
+    scoreboard.classList.toggle("hidden", m !== "battle");
+    colorPicker.disabled  = m === "battle";
+  }
+
+  function updateScores(scores) {
+    scoreboard.innerHTML = "";
+    for (const [id, score] of Object.entries(scores)) {
+      const p = players.get(id);
+      if (!p) continue;
+      const el = document.createElement("div");
+      el.className = "flex items-center gap-1";
+      el.innerHTML = `<span style="color:${p.color}">■</span><span>${p.name}: ${score}</span>`;
+      scoreboard.appendChild(el);
+    }
+  }
+
+  // ── Input drawing ──
+  let lastSendTime = 0;
+  const THROTTLE_MS = 16;
+  const pendingPoints = [];
+
+  function onPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    const pt = canvasPoint(e);
+    const strokeId = crypto.randomUUID();
+    const color = mode === "battle" ? myColor : colorPicker.value;
+    activeStroke = { id: strokeId, points: [pt], color, width: lineWidth, tool };
+
+    ctx.save();
+    ctx.strokeStyle = tool === "eraser" ? "#ffffff" : color;
+    ctx.lineWidth   = lineWidth;
+    ctx.lineCap     = "round";
+    ctx.lineJoin    = "round";
+    ctx.globalCompositeOperation = tool === "eraser" ? "destination-out" : "source-over";
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    ctx.restore();
+
+    send({ type: "stroke_start", strokeId, tool, color, width: lineWidth, x: pt.x, y: pt.y });
+  }
+
+  function onPointerMove(e) {
+    if (!activeStroke) return;
+    e.preventDefault();
+    const pt = canvasPoint(e);
+    activeStroke.points.push(pt);
+    pendingPoints.push(pt);
+
+    const pts = activeStroke.points;
+    if (pts.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = activeStroke.tool === "eraser" ? "#ffffff" : activeStroke.color;
+      ctx.lineWidth   = activeStroke.width;
+      ctx.lineCap     = "round";
+      ctx.lineJoin    = "round";
+      ctx.globalCompositeOperation = activeStroke.tool === "eraser" ? "destination-out" : "source-over";
+      ctx.beginPath();
+      ctx.moveTo(pts[pts.length - 2].x, pts[pts.length - 2].y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const now = Date.now();
+    if (now - lastSendTime >= THROTTLE_MS && pendingPoints.length > 0) {
+      send({ type: "stroke_point", strokeId: activeStroke.id, points: [...pendingPoints] });
+      pendingPoints.length = 0;
+      lastSendTime = now;
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!activeStroke) return;
+    e.preventDefault();
+    if (pendingPoints.length > 0) {
+      send({ type: "stroke_point", strokeId: activeStroke.id, points: [...pendingPoints] });
+      pendingPoints.length = 0;
+    }
+    send({ type: "stroke_end", strokeId: activeStroke.id });
+    activeStroke = null;
+  }
+
+  canvas.addEventListener("mousedown",  onPointerDown);
+  canvas.addEventListener("mousemove",  onPointerMove);
+  canvas.addEventListener("touchstart", onPointerDown, { passive: false });
+  canvas.addEventListener("touchmove",  onPointerMove, { passive: false });
+  canvas.addEventListener("touchend",   onPointerUp,   { passive: false });
+  // キャンバス外でマウスを離した場合も確実に拾う
+  document.addEventListener("mouseup",  onPointerUp);
+  document.addEventListener("mouseleave", onPointerUp);
+
+  // ── Toolbar ──
+  function setTool(t) {
+    tool = t;
+    btnPen.className    = `tool-btn px-3 py-1 rounded text-sm font-medium ${t === "pen"    ? "bg-blue-600" : "bg-gray-600"}`;
+    btnEraser.className = `tool-btn px-3 py-1 rounded text-sm font-medium ${t === "eraser" ? "bg-orange-600" : "bg-gray-600"}`;
+    document.body.classList.toggle("eraser-active", t === "eraser");
+  }
+
+  btnPen.addEventListener("click",    () => setTool("pen"));
+  btnEraser.addEventListener("click", () => setTool("eraser"));
+
+  widthSlider.addEventListener("input", () => {
+    lineWidth = parseInt(widthSlider.value);
+    widthLabel.textContent = lineWidth;
+  });
+
+  btnMode.addEventListener("click", () => {
+    send({ type: "set_mode", mode: mode === "battle" ? "collaborative" : "battle" });
+  });
+
+  btnReset.addEventListener("click", () => {
+    if (confirm("キャンバスをリセットしますか？")) send({ type: "reset" });
+  });
+
+  // ── Join (name dialog) ──
+  function join() {
+    playerName = nameInput.value.trim();
+    nameDialog.style.cssText = "display:none!important";
+    connect();
+    // join の送信は ws.onopen 内で playerName を見て行う
+  }
+
+  btnJoin.addEventListener("click", join);
+  nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") join(); });
+})();
+</script>
+</body>
+</html>
